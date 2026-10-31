@@ -1,0 +1,70 @@
+{
+  "service_code": "NCL_CERT",
+  "service_name": "Non-Creamy Layer Certificate",
+  "department": "Revenue Department",
+  "time_limit_days": 21,
+  "designated_officer": "Sub Divisional Officer",
+  "appellate_officer_1": "Additional Collector",
+  "appellate_officer_2": null,
+  "official_portal": "https://aaplesarkar.mahaonline.gov.in/",
+  "source_verified_at": "2026-10-01",
+  "eligibility_rules": [
+    {
+      "rule_id": "NCL_ELIG_001",
+      "description": "Applicant must be a resident of Maharashtra",
+      "field": "state",
+      "operator": "equals",
+      "value": "Maharashtra",
+      "mandatory": true
+    },
+    {
+      "rule_id": "NCL_ELIG_002",
+      "description": "Applicant must have a valid caste certificate (OBC/VJNT/SBC category)",
+      "field": "has_caste_certificate",
+      "operator": "equals",
+      "value": true,
+      "mandatory": true
+    },
+    {
+      "rule_id": "NCL_ELIG_003",
+      "description": "Annual family income must not exceed ₹8,00,000 (as per current NCL norms)",
+      "field": "annual_family_income",
+      "operator": "less_than_or_equal",
+      "value": 800000,
+      "mandatory": true
+    }
+  ],
+  "required_documents": {
+    "proof_of_identity": {
+      "group": "ANY_ONE",
+      "options": [
+        "PAN Card",
+        "Passport",
+        "Aadhaar Card",
+        "Voter ID Card",
+        "Driving License"
+      ]
+    },
+    "proof_of_address": {
+      "group": "ANY_ONE",
+      "options": [
+        "Passport",
+        "Water Bill",
+        "Ration Card",
+        "Aadhaar Card",
+        "Voter ID Card",
+        "Driving License",
+        "Electricity Bill",
+        "Property Tax Receipt",
+        "Extracts of 7/12 and 8 A/ Rent Receipt"
+      ]
+    },
+    "mandatory_documents": {
+      "group": "ALL_MANDATORY",
+      "options": [
+        "Income proof",
+        "Caste certificate"
+      ]
+    }
+  }
+}

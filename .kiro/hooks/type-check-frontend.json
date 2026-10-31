@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "TypeScript Check on Save",
+      "trigger": "PostFileSave",
+      "description": "Run TypeScript compiler check on saved frontend files",
+      "matcher": "frontend/src/.*\\\\.(ts|tsx)$",
+      "action": {
+        "type": "command",
+        "command": "cd /Users/chetan/Desktop/FormSathi/frontend && npx tsc --noEmit 2>&1 | head -30 || true"
+      }
+    }
+  ]
+}

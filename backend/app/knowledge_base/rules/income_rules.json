@@ -1,0 +1,64 @@
+{
+  "service_code": "INCOME_CERT",
+  "service_name": "Income Certificate",
+  "department": "Revenue Department",
+  "time_limit_days": 15,
+  "designated_officer": "Nayab Tahsildar",
+  "appellate_officer_1": "Tahsildar",
+  "appellate_officer_2": "Sub Divisional Officer",
+  "official_portal": "https://aaplesarkar.mahaonline.gov.in/",
+  "source_verified_at": "2026-10-01",
+  "eligibility_rules": [
+    {
+      "rule_id": "INCOME_ELIG_001",
+      "description": "Applicant must be a resident of Maharashtra",
+      "field": "state",
+      "operator": "equals",
+      "value": "Maharashtra",
+      "mandatory": true
+    },
+    {
+      "rule_id": "INCOME_ELIG_002",
+      "description": "Applicant must provide a valid district name",
+      "field": "district",
+      "operator": "not_empty",
+      "mandatory": true
+    }
+  ],
+  "required_documents": {
+    "proof_of_identity": {
+      "group": "ANY_ONE",
+      "options": [
+        "PAN Card",
+        "Passport",
+        "Voter ID",
+        "Aadhaar Card",
+        "MNREGA Job Card",
+        "Driver's License",
+        "Identity card issued by Government or Semi-Government organisations"
+      ]
+    },
+    "proof_of_address": {
+      "group": "ANY_ONE",
+      "options": [
+        "Voter ID",
+        "Ration Card",
+        "Aadhaar Card",
+        "Driver's License",
+        "Electricity Bill",
+        "Property Tax Receipt",
+        "Extracts of 7/12 and 8A / Rent Receipt"
+      ]
+    },
+    "proof_of_income": {
+      "group": "ANY_ONE",
+      "options": [
+        "Income tax statement letter",
+        "Form No 16 (If Received Salary)",
+        "Village Revenue Officer's Report",
+        "Retirement/Salary holders Bank Certificate",
+        "If applicant is owner of the land then 7/12 to yield 8-A Talathi report"
+      ]
+    }
+  }
+}

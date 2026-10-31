@@ -1,0 +1,75 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FormSathi — Docker Compose (backend + DB only)
+#
+# Ollama runs natively on your Mac at localhost:11434.
+# The backend container reaches it via host.docker.internal:11434 (macOS Docker
+# automatically maps this to the host).
+#
+# Frontend: run manually with `npm run dev` — hot reload is much faster outside
+# Docker. See README for instructions.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  db:
+    image: pgvector/pgvector:pg15
+    container_name: formsathi_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: formsathi
+      POSTGRES_PASSWORD: formsathi
+      POSTGRES_DB: formsathi
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U formsathi"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: formsathi_backend
+    restart: unless-stopped
+
+    # Allow the container to reach host-machine Ollama (macOS Docker maps this)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    env_file:
+      - ./backend/.env
+
+    # These override / augment .env for the Docker network
+    environment:
+      DATABASE_URL: postgresql+asyncpg://formsathi:formsathi@db:5432/formsathi
+      DATABASE_URL_SYNC: postgresql+psycopg2://formsathi:formsathi@db:5432/formsathi
+      STORAGE_BACKEND: local
+      STORAGE_LOCAL_PATH: /app/uploads
+      # Ollama lives on the host machine — reachable via host.docker.internal
+      LLM_PROVIDER: ollama
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: llama3.2:latest
+
+    ports:
+      - "8000:8000"
+
+    volumes:
+      - ./backend:/app          # live reload — code changes reflect immediately
+      - uploads_data:/app/uploads
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app"
+
+volumes:
+  postgres_data:
+  uploads_data:

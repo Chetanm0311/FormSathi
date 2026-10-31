@@ -1,0 +1,82 @@
+{
+  "service_code": "CASTE_CERT",
+  "service_name": "Caste Certificate",
+  "department": "Revenue Department",
+  "time_limit_days": 45,
+  "designated_officer": "Sub-Divisional Officer / Dy. Collector",
+  "appellate_officer_1": "Additional Collector",
+  "appellate_officer_2": "Collector",
+  "official_portal": "https://aaplesarkar.mahaonline.gov.in/",
+  "source_verified_at": "2026-10-01",
+  "eligibility_rules": [
+    {
+      "rule_id": "CASTE_ELIG_001",
+      "description": "Applicant must be a resident of Maharashtra",
+      "field": "state",
+      "operator": "equals",
+      "value": "Maharashtra",
+      "mandatory": true
+    },
+    {
+      "rule_id": "CASTE_ELIG_002",
+      "description": "Applicant must belong to a recognized Scheduled Caste, Scheduled Tribe, or Other Backward Class",
+      "field": "caste_category",
+      "operator": "not_empty",
+      "mandatory": true
+    },
+    {
+      "rule_id": "CASTE_ELIG_003",
+      "description": "Applicant must provide the caste name",
+      "field": "caste_name",
+      "operator": "not_empty",
+      "mandatory": true
+    }
+  ],
+  "required_documents": {
+    "proof_of_identity": {
+      "group": "ANY_ONE",
+      "options": [
+        "PAN Card",
+        "Passport",
+        "RSBY Card",
+        "MNREGA Job Card",
+        "Driver's License",
+        "Photo of Applicant",
+        "Identity card issued by Govt or Semi Govt organisations"
+      ]
+    },
+    "proof_of_address": {
+      "group": "ANY_ONE",
+      "options": [
+        "Passport",
+        "Water Bill",
+        "Ration Card",
+        "Aadhaar Card",
+        "Voter ID Card",
+        "Telephone Bill",
+        "Driving License",
+        "Electricity Bill",
+        "Property Tax Receipt",
+        "Extracts of 7/12 and 8 A/ Rent Receipt"
+      ]
+    },
+    "other_documents": {
+      "group": "ANY_ONE",
+      "options": [
+        "Caste Certificate of the Father",
+        "School Leaving Certificate",
+        "Copy of School Leaving Certificate of Father",
+        "Copy of School Leaving Certificate of Grandfather",
+        "Affidavit submitted by the Applicant",
+        "Circle Enquiry Report",
+        "Extract of Talathi Book",
+        "Record of Rights",
+        "Copy of Kotwal Book of Father",
+        "Copy of Kotwal Book of Grandfather",
+        "Income proof of 3 years from Talathi",
+        "Copy of Ration Card & Electoral Photo ID",
+        "Other"
+      ]
+    }
+  }
+}

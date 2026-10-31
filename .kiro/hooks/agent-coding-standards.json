@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Agent Coding Standards Reminder",
+      "trigger": "PreToolUse",
+      "matcher": "fs_write|str_replace",
+      "action": {
+        "type": "agent",
+        "prompt": "Before writing or editing any agent file (in backend/app/agents/), verify: 1) All agent inputs/outputs use typed Pydantic schemas (no raw dicts). 2) Eligibility evaluation uses deterministic Python logic, NOT LLM inference. 3) Certificate rules are loaded from app/knowledge_base/rules/*.json, never hardcoded in prompts. 4) All mock/simulated government responses are clearly labeled SIMULATED_*."
+      }
+    }
+  ]
+}

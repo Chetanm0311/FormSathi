@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Lint Python on Save",
+      "trigger": "PostFileSave",
+      "description": "Run ruff linter on saved Python files in the backend",
+      "matcher": "backend/.*\\\\.py$",
+      "action": {
+        "type": "command",
+        "command": "cd /Users/chetan/Desktop/FormSathi/backend && python -m ruff check --fix \"$KIRO_FILE_PATH\" 2>&1 || true"
+      }
+    }
+  ]
+}
