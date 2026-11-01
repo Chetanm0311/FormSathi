@@ -14,12 +14,13 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     try {
+      let role;
       if (mode === "login") {
-        await login(form.email, form.password);
+        role = await login(form.email, form.password);
       } else {
-        await register(form.name, form.email, form.password);
+        role = await register(form.name, form.email, form.password);
       }
-      navigate("/app");
+      navigate(role === "admin" ? "/admin" : "/app");
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||

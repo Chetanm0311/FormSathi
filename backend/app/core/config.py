@@ -30,9 +30,22 @@ class Settings(BaseSettings):
     openai_api_key: str = "sk-no-key-needed-for-ollama"
     openai_model: str = "gpt-4o"
 
+    # Admin account, created/updated at startup. Empty = no admin is seeded.
+    # In development only, a demo admin is used if these are left unset (see main.py).
+    admin_email: str = ""
+    admin_password: str = ""
+    admin_name: str = "FormSathi Admin"
+
+    # Government portal integration
+    # "mock"       -> simulated portal: the application is stored in our DB and clearly
+    #                 labelled SIMULATED_* (hackathon / demo mode).
+    # "authorized" -> real government API (needs official credentials; not implemented yet).
+    gov_portal_mode: str = "mock"  # "mock" | "authorized"
+
     # Storage
     storage_backend: str = "local"  # "local" | "s3"
     storage_local_path: str = "./uploads"
+    max_upload_mb: int = 10
 
     # S3 (only needed when STORAGE_BACKEND=s3)
     aws_access_key_id: str = ""

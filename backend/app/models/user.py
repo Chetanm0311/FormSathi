@@ -18,6 +18,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     preferred_language: Mapped[str] = mapped_column(String(10), default="en")
+    # "citizen" (default, created by self-registration) or "admin" (created only by the
+    # server's admin seeding — there is no API to become an admin).
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="citizen", server_default="citizen")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     profile: Mapped["UserProfile"] = relationship(
@@ -27,7 +30,11 @@ class User(Base):
         "UserDocument", back_populates="user", cascade="all, delete-orphan"
     )
     applications: Mapped[list["Application"]] = relationship(  # noqa: F821
-        "Application", back_populates="user", cascade="all, delete-orphan"
+        "Application",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        # Application also points at users via reviewed_by; this is the owner link.
+        foreign_keys="Application.user_id",
     )
 
 

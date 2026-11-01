@@ -47,7 +47,7 @@ export default function LandingPage() {
           onClick={() => navigate(isAuthenticated ? "/app" : "/login")}
           className="bg-white text-brand-700 font-semibold px-5 py-2 rounded-lg hover:bg-brand-50 transition-colors"
         >
-          {isAuthenticated ? "Dashboard" : "Get Started"}
+          {isAuthenticated ? "Dashboard" : "Sign in"}
         </button>
       </header>
 
@@ -67,18 +67,12 @@ export default function LandingPage() {
           using AI. Understand eligibility, prepare documents, and navigate the portal — in English,
           Hindi, or Marathi.
         </p>
-        <div className="flex flex-col sm:flex-row gap-4 justify-center">
+        <div className="flex justify-center">
           <button
             onClick={() => navigate(isAuthenticated ? "/app/chat" : "/login")}
             className="bg-saffron-500 hover:bg-saffron-600 text-white font-semibold px-8 py-3 rounded-xl text-lg transition-colors"
           >
             Start Application →
-          </button>
-          <button
-            onClick={() => navigate(isAuthenticated ? "/app" : "/login")}
-            className="bg-white/10 hover:bg-white/20 text-white font-semibold px-8 py-3 rounded-xl text-lg transition-colors border border-white/20"
-          >
-            Learn More
           </button>
         </div>
       </section>

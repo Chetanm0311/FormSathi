@@ -28,3 +28,11 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
+
+
+async def get_current_admin(user: User = Depends(get_current_user)) -> User:
+    """Only admins pass. The role is read from the database on every request (never from
+    the token), so demoting an admin takes effect immediately."""
+    if user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    return user

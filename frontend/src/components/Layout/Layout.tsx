@@ -2,6 +2,7 @@ import { Outlet, NavLink, useNavigate } from "react-router-dom";
 import { MessageSquare, LayoutDashboard, FileText, LogOut } from "lucide-react";
 import { useAuthStore } from "../../store/authStore";
 import clsx from "clsx";
+import ErrorBoundary from "../ErrorBoundary";
 
 export default function Layout() {
   const { logout, userName } = useAuthStore();
@@ -72,7 +73,9 @@ export default function Layout() {
 
       {/* Main content */}
       <main className="flex-1 overflow-auto">
-        <Outlet />
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   );

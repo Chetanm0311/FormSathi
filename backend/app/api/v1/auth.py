@@ -29,7 +29,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
     await db.refresh(user)
 
     token = create_access_token(subject=str(user.id))
-    return TokenResponse(access_token=token, user_id=str(user.id), name=user.name)
+    return TokenResponse(access_token=token, user_id=str(user.id), name=user.name, role=user.role)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -40,4 +40,4 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
         )
     token = create_access_token(subject=str(user.id))
-    return TokenResponse(access_token=token, user_id=str(user.id), name=user.name)
+    return TokenResponse(access_token=token, user_id=str(user.id), name=user.name, role=user.role)

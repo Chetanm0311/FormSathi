@@ -56,3 +56,12 @@ class ApplicationStatusResponse(BaseModel):
     current_status: str
     is_simulated: bool
     history: list[StatusHistoryItem]
+    # Filled once the application has been sent to a government portal (real or simulated)
+    external_application_id: Optional[str] = None
+    portal: Optional[str] = None
+    submission_status: Optional[str] = None
+    submitted_at: Optional[datetime] = None
+    # Filled once an admin has decided
+    reviewed_at: Optional[datetime] = None
+    review_notes: Optional[str] = None  # the admin's note / rejection reason
+    certificate_number: Optional[str] = None  # only for approved applications

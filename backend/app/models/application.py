@@ -23,12 +23,24 @@ class Application(Base):
     application_status: Mapped[str] = mapped_column(String(50), nullable=False, default="INITIATED")
     application_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     session_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Set when an admin approves or rejects the application.
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Latest report from the admin review agent (findings + recommendation). Advisory only.
+    ai_review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Present only for approved applications; the PDF is rendered from the stored record.
+    certificate_number: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    user: Mapped["User"] = relationship("User", back_populates="applications")  # noqa: F821
+    user: Mapped["User"] = relationship(  # noqa: F821
+        "User", back_populates="applications", foreign_keys=[user_id]
+    )
     service: Mapped["GovernmentService"] = relationship(  # noqa: F821
         "GovernmentService", back_populates="applications"
     )

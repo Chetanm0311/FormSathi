@@ -3,7 +3,9 @@
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.schemas.application import SubmitApplicationResponse
 
 
 class ChatMessage(BaseModel):
@@ -12,10 +14,43 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=2000)
     session_id: Optional[str] = None
     application_id: Optional[UUID] = None
     language: str = "en"
+
+
+class ChatSubmitRequest(BaseModel):
+    session_id: str
+
+
+class CollectedField(BaseModel):
+    """One piece of information the user has already given, ready for display."""
+
+    key: str
+    label: str
+    value: str
+
+
+class ChecklistItem(BaseModel):
+    """One requirement on the document checklist.
+
+    `options` lists the document types that satisfy it — the chat's upload picker
+    offers exactly these, so what the user selects always matches the official rules.
+    """
+
+    requirement_type: str
+    document_name: str
+    status: str  # AVAILABLE | MISSING | NEEDS_REVIEW
+    options: list[str] = []
+    notes: Optional[str] = None
+
+
+class UploadedDocument(BaseModel):
+    document_id: str
+    document_type: str
+    filename: str
+    verification_status: str
 
 
 class ChatResponse(BaseModel):
@@ -24,5 +59,11 @@ class ChatResponse(BaseModel):
     application_id: Optional[str] = None
     certificate_type: Optional[str] = None
     current_step: Optional[str] = None
-    pending_questions: list[str] = []
-    suggested_documents: list[str] = []
+    # IDENTIFYING | COLLECTING | AWAITING_DOCUMENTS | READY_TO_SUBMIT | SUBMITTED | NOT_ELIGIBLE
+    stage: str = "IDENTIFYING"
+    collected: list[CollectedField] = []
+    checklist: list[ChecklistItem] = []
+    documents: list[UploadedDocument] = []
+    can_upload: bool = False
+    ready_to_submit: bool = False
+    submission: Optional[SubmitApplicationResponse] = None

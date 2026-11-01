@@ -20,3 +20,4 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user_id: str
     name: str
+    role: str = "citizen"  # "citizen" | "admin" — the UI uses it to pick the right area

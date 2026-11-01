@@ -2,8 +2,6 @@
 
 import os
 import uuid
-from io import BytesIO
-from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -12,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user
 from app.core.config import settings
-from app.core.logging import logger
 from app.db.session import get_db
+from app.models.application import Application, ApplicationDocument
 from app.models.document import UserDocument
 from app.models.user import User
 from app.schemas.document import (
@@ -29,8 +27,6 @@ from app.storage.factory import get_storage_backend
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-_ALLOWED_TYPES = {"image/jpeg", "image/png", "image/jpg", "application/pdf"}
-
 
 @router.post("/upload", response_model=DocumentUploadResponse, status_code=201)
 async def upload_document(
@@ -39,27 +35,7 @@ async def upload_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if file.content_type not in _ALLOWED_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type: {file.content_type}. Accepted: PDF, JPG, PNG",
-        )
-
-    storage = get_storage_backend()
-    file_bytes = BytesIO(await file.read())
-    ref = await storage.upload(file_bytes, file.filename or "upload", file.content_type)
-
-    doc = UserDocument(
-        user_id=current_user.id,
-        document_type=document_type.upper(),
-        original_filename=file.filename or "upload",
-        mime_type=file.content_type,
-        storage_reference=ref,
-        verification_status="PENDING",
-    )
-    db.add(doc)
-    await db.commit()
-    await db.refresh(doc)
+    doc = await DocumentService().save_upload(file, document_type, current_user, db)
 
     return DocumentUploadResponse(
         document_id=str(doc.id),
@@ -152,6 +128,23 @@ async def delete_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
+    # A document that backs a submitted application is the admin's evidence: keep it until
+    # the application has been rejected.
+    in_use = await db.scalar(
+        select(Application.application_status)
+        .join(ApplicationDocument, ApplicationDocument.application_id == Application.id)
+        .where(
+            ApplicationDocument.document_id == doc.id,
+            Application.application_status != "REJECTED",
+        )
+        .limit(1)
+    )
+    if in_use:
+        raise HTTPException(
+            status_code=409,
+            detail="This document is part of a submitted application and can't be deleted.",
+        )
+
     storage = get_storage_backend()
     await storage.delete(doc.storage_reference)
     doc.is_deleted = True
@@ -161,10 +154,26 @@ async def delete_document(
 @router.get("/download/{filename}")
 async def download_local_file(
     filename: str,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Local-dev only: serve uploaded files. Replaced by S3 presigned URLs in production."""
-    path = os.path.join(os.path.abspath(settings.storage_local_path), filename)
-    if not os.path.exists(path) or ".." in filename:
+    """Local-dev only: serve uploaded files. Replaced by S3 presigned URLs in production.
+
+    Only the document's owner or an admin may fetch it."""
+    if os.path.basename(filename) != filename:  # no path tricks
         raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(path)
+
+    doc = await db.scalar(
+        select(UserDocument).where(
+            UserDocument.storage_reference == f"local://{filename}",
+            UserDocument.is_deleted == False,  # noqa: E712
+        )
+    )
+    # Same 404 whether the file doesn't exist or isn't yours.
+    if doc is None or (doc.user_id != current_user.id and current_user.role != "admin"):
+        raise HTTPException(status_code=404, detail="File not found")
+
+    path = os.path.join(os.path.abspath(settings.storage_local_path), filename)
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(path, filename=doc.original_filename)

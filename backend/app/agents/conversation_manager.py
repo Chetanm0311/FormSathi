@@ -1,203 +1,337 @@
-"""Conversational manager for FormSathi.
+"""Guided, session-based conversation for FormSathi.
 
-Replaces the one-shot LangGraph execution with a proper turn-based
-conversation that:
-  1. Maintains session state in memory (keyed by session_id)
-  2. Uses Ollama/OpenAI to hold a natural conversation
-  3. Collects user profile info before calling deterministic agents
-  4. Calls cert agents only when enough data is gathered
+The conversation is a small state machine that the SERVER controls, so we always know
+exactly what has been collected and what is still missing:
 
-State is stored in a process-level dict for the hackathon.
-In production: persist to PostgreSQL session_state column.
+  IDENTIFYING ─▶ COLLECTING ─▶ AWAITING_DOCUMENTS ─▶ READY_TO_SUBMIT ─▶ SUBMITTED
+                     │
+                     └──▶ NOT_ELIGIBLE  (deterministic rules said no)
+
+Who does what:
+  * Deterministic code decides the next step: which question comes next, whether the
+    applicant is eligible (the certificate agents' rules engine), which documents are
+    still missing, and when the application is complete.
+  * The LLM only writes a short, friendly lead-in — a greeting, a one-line explanation
+    of the certificate, or an answer to a side question. It is never asked to extract
+    data or to decide anything, and if it is unavailable the flow still works with
+    scripted replies.
+
+Sessions live in a process-level dict, which is fine for the hackathon demo (a server
+restart drops them; the API then answers 410 and the UI starts over). In production,
+persist them to PostgreSQL.
 """
 
-import json
-import os
-from typing import Optional
+import asyncio
+import re
+from typing import Any, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.agents.caste_cert_agent import CasteCertAgent
+from app.agents.chat_flow import (
+    ELIGIBILITY_FIELDS,
+    FIELD_ORDER,
+    FIELD_SPECS,
+    format_value,
+    looks_like_question,
+    normalize_lang,
+    parse_income,
+    parse_state,
+    t,
+)
 from app.agents.income_cert_agent import IncomeCertAgent
 from app.agents.navigation_agent import detect_certificate_type
 from app.agents.non_creamiliar_agent import NonCreamlierAgent
-from app.agents.state import (
-    CertificateType,
-    UserProfile,
-    WorkflowStep,
-)
+from app.agents.state import CertificateType, UserProfile, WorkflowStep
+from app.core.config import settings
 from app.core.llm import get_llm
 from app.core.logging import logger
 
-# ── In-memory session store (session_id → state dict) ────────────────────────
-# Survives within a single server process. Good enough for a hackathon demo.
+# ── Stages ────────────────────────────────────────────────────────────────────
+
+STAGE_IDENTIFYING = "IDENTIFYING"
+STAGE_COLLECTING = "COLLECTING"
+STAGE_AWAITING_DOCUMENTS = "AWAITING_DOCUMENTS"
+STAGE_READY_TO_SUBMIT = "READY_TO_SUBMIT"
+STAGE_SUBMITTED = "SUBMITTED"
+STAGE_NOT_ELIGIBLE = "NOT_ELIGIBLE"
+
+_UPLOAD_STAGES = (STAGE_COLLECTING, STAGE_AWAITING_DOCUMENTS, STAGE_READY_TO_SUBMIT)
+
+# ── State ─────────────────────────────────────────────────────────────────────
+
+# session_id → state dict
 _SESSIONS: dict[str, dict] = {}
 
-# ── Certificate agent registry ────────────────────────────────────────────────
 _CERT_AGENTS = {
     CertificateType.INCOME_CERT.value: IncomeCertAgent(),
     CertificateType.CASTE_CERT.value: CasteCertAgent(),
     CertificateType.NCL_CERT.value: NonCreamlierAgent(),
 }
 
-_PORTAL_URL = "https://aaplesarkar.mahaonline.gov.in/"
+_LLM_TIMEOUT_SECONDS = 25
+_MAX_LLM_REPLY_CHARS = 700
 
-# ── System prompt ─────────────────────────────────────────────────────────────
+_LANGUAGE_NAMES = {"en": "English", "hi": "Hindi (Devanagari)", "mr": "Marathi (Devanagari)"}
+
+# ── LLM lead-in ───────────────────────────────────────────────────────────────
+
 _SYSTEM_PROMPT = """\
-You are FormSathi, an AI assistant that helps Indian citizens apply for Maharashtra \
-government certificates via the Aaple Sarkar portal.
+You are FormSathi, a friendly assistant that helps Indian citizens prepare Maharashtra \
+government certificate applications (Income, Caste and Non-Creamy Layer) for the Aaple \
+Sarkar portal. You are a preparation assistant, NOT the government portal.
 
-You help with three certificates:
-1. Income Certificate (उत्पन्न प्रमाणपत्र) — 15 working days
-2. Caste Certificate (जात प्रमाणपत्र) — 45 working days  
-3. Non-Creamy Layer (NCL) Certificate — 21 working days
+Reply in {language}. Write 1-3 short sentences.
 
-CONVERSATION RULES:
-- Be warm, helpful and concise. Use the user's preferred language (English/Hindi/Marathi).
-- Ask ONE question at a time to collect required information.
-- NEVER make up eligibility rules. Use only the official rules provided in context.
-- NEVER fabricate document names or government procedures.
-- Always clarify you are a preparation assistant, NOT the government portal.
+STRICT RULES:
+- Do NOT ask the user for any information or documents and do not list steps. The \
+application adds the next question itself.
+- Never claim that anything has been submitted, approved, uploaded or verified. Only the \
+application's own buttons do that.
+- Use only the official rules below. If you don't know something, say so and point to the \
+official Aaple Sarkar portal. Never invent eligibility rules, fees or procedures.
 
-WHEN the user mentions a certificate:
-1. Acknowledge it warmly and explain what it is in 1-2 sentences.
-2. Ask for their state (to verify Maharashtra residency).
-3. Ask for their district.
-4. Based on certificate type, ask for additional info:
-   - Income Cert: just state + district is enough to start
-   - Caste Cert: also ask for caste category (SC/ST/OBC/VJNT/SBC) and caste name
-   - NCL Cert: also ask if they have a caste certificate and their annual family income
+YOUR TASK THIS TURN: {task}
 
-5. Once you have enough info, summarize what you know and ask user to confirm.
-6. Then tell them the official document checklist for their certificate.
-7. Ask them to upload documents via the Document Center.
-8. Once documents are uploaded, offer to generate the application draft.
-
-CURRENT SESSION STATE (use this to avoid re-asking):
+WHAT IS KNOWN ABOUT THIS SESSION:
 {session_context}
 
-OFFICIAL CERTIFICATE RULES:
+OFFICIAL RULES:
 {rules_context}
 """
 
-
-def _load_rules_context(cert_type: Optional[str]) -> str:
-    """Load the relevant rules JSON as a readable string."""
-    if not cert_type or cert_type == CertificateType.UNKNOWN.value:
-        return "No certificate selected yet."
-    rules_dir = os.path.join(os.path.dirname(__file__), "..", "knowledge_base", "rules")
-    code_map = {
-        CertificateType.INCOME_CERT.value: "income_rules.json",
-        CertificateType.CASTE_CERT.value: "caste_rules.json",
-        CertificateType.NCL_CERT.value: "ncl_rules.json",
-    }
-    fname = code_map.get(cert_type)
-    if not fname:
-        return "Rules not available."
-    path = os.path.join(rules_dir, fname)
-    try:
-        with open(path) as f:
-            rules = json.load(f)
-        # Return a compact readable version
-        lines = [
-            f"Certificate: {rules['service_name']}",
-            f"Processing time: {rules['time_limit_days']} days",
-            f"Officer: {rules['designated_officer']}",
-            "Required documents:",
-        ]
-        for group, data in rules.get("required_documents", {}).items():
-            group_label = group.replace("_", " ").title()
-            grouping = data.get("group", "ANY_ONE")
-            options = data.get("options", [])
-            if grouping == "ALL_MANDATORY":
-                lines.append(f"  {group_label} (ALL required): {', '.join(options)}")
-            else:
-                lines.append(f"  {group_label} (any one): {', '.join(options[:5])}{'...' if len(options) > 5 else ''}")
-        return "\n".join(lines)
-    except Exception:
-        return "Rules file unavailable."
+_TASK_GREET = (
+    "The user has not said which certificate they need yet. Greet them briefly, or answer "
+    "their question about certificates."
+)
+_TASK_INTRO = (
+    "The user just chose this certificate. In one or two sentences explain what it is for "
+    "and how long it usually takes, using only the official rules."
+)
+_TASK_ANSWER = "The user asked a question in the middle of their application. Answer it briefly."
 
 
-def _build_session_context(session: dict) -> str:
-    """Summarise current session state for the system prompt."""
+def _rules_context(agent: Optional[Any]) -> str:
+    if agent is None:
+        return "No certificate selected yet. Supported: Income, Caste, Non-Creamy Layer (NCL)."
+    rules = agent.rules
+    lines = [
+        f"Certificate: {rules['service_name']}",
+        f"Processing time: {rules['time_limit_days']} working days",
+        f"Issuing officer: {rules['designated_officer']}",
+        "Required documents:",
+    ]
+    for group, data in rules.get("required_documents", {}).items():
+        options = data.get("options", [])
+        shown = ", ".join(options[:6]) + ("..." if len(options) > 6 else "")
+        kind = "all required" if data.get("group") == "ALL_MANDATORY" else "any one"
+        lines.append(f"  {group.replace('_', ' ').title()} ({kind}): {shown}")
+    return "\n".join(lines)
+
+
+def _session_context(session: dict) -> str:
+    """A privacy-conscious summary: what has been collected, never the values themselves.
+
+    Names, addresses and income are deliberately NOT sent to the language model — it
+    doesn't need them to write a friendly sentence, and with a hosted provider they
+    would leave our system.
+    """
     parts = []
     cert = session.get("certificate_type")
-    if cert and cert != CertificateType.UNKNOWN.value:
-        parts.append(f"Certificate requested: {cert.replace('_', ' ')}")
-    step = session.get("current_step")
-    if step:
-        parts.append(f"Current step: {step}")
-    profile = session.get("user_profile") or {}
-    if profile:
-        known = {k: v for k, v in profile.items() if v is not None and k != "extra_fields"}
-        if known:
-            parts.append(f"Known user info: {json.dumps(known, ensure_ascii=False)}")
-    elig = session.get("eligibility_result")
-    if elig:
-        parts.append(f"Eligibility: {elig.get('outcome')} — {elig.get('explanation')}")
-    docs = session.get("uploaded_documents", [])
+    if cert:
+        parts.append(f"Certificate: {cert.replace('_', ' ')}")
+    parts.append(f"Stage: {session.get('stage')}")
+    collected = sorted(session.get("user_profile", {}))
+    if collected:
+        parts.append(f"Details already given: {', '.join(collected)}")
+    docs = [d["document_type"] for d in session.get("uploaded_documents", [])]
     if docs:
-        doc_types = [d.get("document_type") for d in docs]
-        parts.append(f"Uploaded documents: {', '.join(doc_types)}")
-    return "\n".join(parts) if parts else "Fresh conversation — no info collected yet."
+        parts.append(f"Documents attached: {', '.join(docs)}")
+    return "\n".join(parts)
 
 
-def _extract_profile_updates(user_message: str, current_profile: dict) -> dict:
-    """Very lightweight NLP to extract profile fields from user message.
-    The LLM handles the conversation; this supplements with keyword extraction.
+def _clip(text: str) -> str:
+    if len(text) <= _MAX_LLM_REPLY_CHARS:
+        return text
+    return text[:_MAX_LLM_REPLY_CHARS].rsplit(" ", 1)[0] + "…"
+
+
+async def _llm_reply(session: dict, user_message: str, lang: str, task: str) -> str:
+    """One short conversational reply from the LLM. Returns '' if it is unavailable."""
+    try:
+        system = _SYSTEM_PROMPT.format(
+            language=_LANGUAGE_NAMES[lang],
+            task=task,
+            session_context=_session_context(session),
+            rules_context=_rules_context(_CERT_AGENTS.get(session.get("certificate_type"))),
+        )
+        messages: list = [SystemMessage(content=system)]
+        for m in session["messages"][-10:]:
+            cls = HumanMessage if m["role"] == "user" else AIMessage
+            messages.append(cls(content=m["content"]))
+        messages.append(HumanMessage(content=user_message))
+
+        response = await asyncio.wait_for(
+            get_llm(temperature=0.3).ainvoke(messages), timeout=_LLM_TIMEOUT_SECONDS
+        )
+        return _clip(str(response.content).strip())
+    except Exception as exc:  # LLM down / slow / misconfigured: the scripted flow carries on
+        logger.warning("LLM unavailable (%s); using scripted reply", exc)
+        return ""
+
+
+# ── Session helpers ───────────────────────────────────────────────────────────
+
+
+def _create_session(session_id: str, user_id: str, language: str) -> dict:
+    session = {
+        "session_id": session_id,
+        "user_id": user_id,
+        "language": language,
+        "messages": [],  # [{role, content}] — LLM context only
+        "certificate_type": None,
+        "stage": STAGE_IDENTIFYING,
+        "current_step": WorkflowStep.GREETING.value,
+        "user_profile": {},  # keys follow agents.state.UserProfile
+        "awaiting_field": None,  # the field our last question asked for
+        "eligible": False,
+        "eligibility_result": None,
+        "uploaded_documents": [],  # [{document_id, document_type, filename, verification_status, extracted_data}]
+        "validation_result": None,
+        "application_id": None,
+        "submission": None,  # receipt dict once submitted
+        "submitting": False,
+    }
+    _SESSIONS[session_id] = session
+    return session
+
+
+def get_session(session_id: str) -> Optional[dict]:
+    return _SESSIONS.get(session_id)
+
+
+def get_owned_session(session_id: str, user_id: str) -> Optional[dict]:
+    """The session, but only if it belongs to this user."""
+    session = _SESSIONS.get(session_id)
+    return session if session and session["user_id"] == user_id else None
+
+
+def clear_session(session_id: str) -> None:
+    _SESSIONS.pop(session_id, None)
+
+
+def _remember(session: dict, user_text: Optional[str], reply: str) -> None:
+    if user_text is not None:
+        session["messages"].append({"role": "user", "content": user_text})
+    session["messages"].append({"role": "assistant", "content": reply})
+    session["messages"] = session["messages"][-20:]
+
+
+def _join(*parts: str) -> str:
+    return "\n\n".join(p.strip() for p in parts if p and p.strip())
+
+
+def _profile_model(profile: dict) -> UserProfile:
+    return UserProfile(**{k: v for k, v in profile.items() if k in UserProfile.model_fields})
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("_", " ")).strip().lower()
+
+
+def _pretty_type(document_type: str) -> str:
+    return document_type.title()
+
+
+# ── The flow ──────────────────────────────────────────────────────────────────
+
+
+def _ask(session: dict, key: str, lang: str, step: WorkflowStep) -> str:
+    session["awaiting_field"] = key
+    session["stage"] = STAGE_COLLECTING
+    session["current_step"] = step.value
+    return t(f"q_{key}", lang)
+
+
+def _advance(session: dict, lang: str) -> str:
+    """Work out the next step from the current state and return what to say next.
+
+    Pure function of the session: eligibility inputs → eligibility → remaining details →
+    documents → review. Called after every answer and every upload, so the conversation
+    always moves to the right place whatever order things happen in.
     """
-    msg = user_message.lower()
-    updates = {}
+    cert = session["certificate_type"]
+    agent = _CERT_AGENTS[cert]
+    profile = session["user_profile"]
+    service_name = agent.rules["service_name"]
 
-    # State detection
-    if "maharashtra" in msg:
-        updates["state"] = "Maharashtra"
-    elif any(s in msg for s in ["gujarat", "karnataka", "delhi", "up ", "uttar pradesh"]):
-        for state in ["Gujarat", "Karnataka", "Delhi", "Uttar Pradesh"]:
-            if state.lower() in msg:
-                updates["state"] = state
-                break
+    # 1. The details the eligibility rules need.
+    missing_for_rules = [k for k in ELIGIBILITY_FIELDS[cert] if k not in profile]
+    if missing_for_rules:
+        key = next(k for k in FIELD_ORDER[cert] if k in missing_for_rules)
+        return _ask(session, key, lang, WorkflowStep.ELIGIBILITY_PENDING)
 
-    # District extraction (simple: look for "district" keyword)
-    if "district" in msg:
-        words = user_message.split()
-        for i, w in enumerate(words):
-            if w.lower() == "district" and i > 0:
-                updates["district"] = words[i - 1].title()
-                break
+    # 2. Deterministic eligibility.
+    result = agent._evaluate_eligibility(_profile_model(profile))
+    session["eligibility_result"] = result.model_dump()
+    session["current_step"] = WorkflowStep.ELIGIBILITY_ASSESSED.value
+    if result.outcome == "NOT_ELIGIBLE":
+        session["stage"] = STAGE_NOT_ELIGIBLE
+        session["eligible"] = False
+        session["awaiting_field"] = None
+        reasons = "; ".join(c.explanation for c in result.conditions if not c.satisfied)
+        return t("not_eligible", lang, service=service_name, reasons=reasons)
 
-    # Income extraction
-    for marker in ["lakh", "lac", "₹", "rs ", "inr", "income"]:
-        if marker in msg:
-            # Try to extract a number
-            import re
-            nums = re.findall(r"[\d,]+(?:\.\d+)?", user_message)
-            if nums:
-                val_str = nums[0].replace(",", "")
-                try:
-                    val = float(val_str)
-                    # Normalize lakh
-                    if "lakh" in msg or "lac" in msg:
-                        val *= 100_000
-                    if val > 0:
-                        updates["annual_family_income"] = val
-                except ValueError:
-                    pass
-            break
+    lead = ""
+    if not session["eligible"]:
+        session["eligible"] = True
+        lead = t("eligible_ok", lang, service=service_name)
 
-    # Caste certificate possession
-    if any(p in msg for p in ["have caste", "has caste", "yes caste", "caste certificate available"]):
-        updates["has_caste_certificate"] = True
-    elif any(p in msg for p in ["no caste", "don't have caste", "dont have caste"]):
-        updates["has_caste_certificate"] = False
+    # 3. The rest of the form.
+    remaining = [k for k in FIELD_ORDER[cert] if k not in profile]
+    if remaining:
+        return _join(lead, _ask(session, remaining[0], lang, WorkflowStep.ELIGIBILITY_ASSESSED))
+    session["awaiting_field"] = None
 
-    # Caste category
-    for cat in ["sc", "st", "obc", "vjnt", "sbc", "nt"]:
-        if f" {cat} " in f" {msg} " or msg.startswith(cat) or msg.endswith(cat):
-            updates["caste_category"] = cat.upper()
-            break
+    # 4. Documents.
+    checklist = agent._build_document_checklist(session["uploaded_documents"])
+    session["validation_result"] = checklist.model_dump()
+    if not checklist.is_complete:
+        session["stage"] = STAGE_AWAITING_DOCUMENTS
+        session["current_step"] = (
+            WorkflowStep.DOCUMENTS_UPLOADED.value
+            if session["uploaded_documents"]
+            else WorkflowStep.DOCUMENTS_PENDING.value
+        )
+        items = "\n".join(
+            f"• {item['document_name']}"
+            for item in checklist.checklist
+            if item["status"] == "MISSING"
+        )
+        return _join(lead, t("docs_prompt", lang, mb=settings.max_upload_mb, items=items))
 
-    return updates
+    # 5. Everything is in: ready for the user's review and approval.
+    session["stage"] = STAGE_READY_TO_SUBMIT
+    session["current_step"] = WorkflowStep.AWAITING_APPROVAL.value
+    return _join(lead, t("review_prompt", lang))
+
+
+def _apply_opportunistic(session: dict, text: str) -> None:
+    """Pick up details the user volunteered in the same message that named the certificate.
+
+    Deliberately conservative: only Maharashtra is taken from free text (so "admission in
+    Delhi University" can't be mistaken for where they live), and income only when the
+    message talks about income.
+    """
+    profile = session["user_profile"]
+    if parse_state(text) == "Maharashtra":
+        profile["state"] = "Maharashtra"
+    if session["certificate_type"] == CertificateType.NCL_CERT.value and re.search(
+        r"income|earn|salary|उत्पन्न|आय|कमाई", text, re.IGNORECASE
+    ):
+        income = parse_income(text)
+        if income is not None:
+            profile["annual_family_income"] = income
 
 
 async def process_message(
@@ -206,140 +340,236 @@ async def process_message(
     user_message: str,
     language: str = "en",
 ) -> dict:
-    """
-    Main entry point for a chat turn.
-    Returns a dict matching ChatResponse schema.
-    """
-    # ── Load or create session ────────────────────────────────────────────────
-    if session_id not in _SESSIONS:
-        _SESSIONS[session_id] = {
-            "session_id": session_id,
-            "user_id": user_id,
-            "language": language,
-            "messages": [],                    # list of {role, content}
-            "certificate_type": None,
-            "current_step": WorkflowStep.GREETING.value,
-            "user_profile": {},
-            "eligibility_result": None,
-            "uploaded_documents": [],
-            "validation_result": None,
-            "application_draft": None,
-            "pending_questions": [],
-            "suggested_documents": [],
-        }
+    """Handle one chat turn. Returns a dict matching the ChatResponse schema."""
+    lang = normalize_lang(language)
+    session = _SESSIONS.get(session_id) or _create_session(session_id, user_id, lang)
+    session["language"] = lang
+    text = user_message.strip()
 
-    session = _SESSIONS[session_id]
+    # Finished or dead-ended conversations don't continue.
+    if session["stage"] == STAGE_SUBMITTED:
+        ref = (session["submission"] or {}).get("external_application_id", "")
+        return build_response(session, t("already_submitted", lang, ref=ref))
+    if session["stage"] == STAGE_NOT_ELIGIBLE:
+        return build_response(session, t("not_eligible_followup", lang))
 
-    # ── Detect certificate type from this message ─────────────────────────────
-    if not session["certificate_type"] or session["certificate_type"] == CertificateType.UNKNOWN.value:
-        detected = detect_certificate_type(user_message)
+    # Work out which certificate we're doing.
+    newly_identified = False
+    if not session["certificate_type"]:
+        detected = detect_certificate_type(text)
         if detected != CertificateType.UNKNOWN:
             session["certificate_type"] = detected.value
-            session["current_step"] = WorkflowStep.SERVICE_IDENTIFIED.value
-            logger.info("[%s] Detected certificate type: %s", session_id, detected.value)
+            newly_identified = True
+            logger.info("[%s] certificate: %s", session_id, detected.value)
 
-    # ── Extract any profile info the user mentioned ───────────────────────────
-    profile_updates = _extract_profile_updates(user_message, session["user_profile"])
-    if profile_updates:
-        session["user_profile"].update(profile_updates)
-        logger.info("[%s] Profile updated: %s", session_id, profile_updates)
+    if not session["certificate_type"]:
+        lead = await _llm_reply(session, text, lang, _TASK_GREET)
+        reply = _join(lead, t("choose_certificate", lang))
+        session["stage"] = STAGE_IDENTIFYING
+        session["current_step"] = WorkflowStep.GREETING.value
+        _remember(session, text, reply)
+        return build_response(session, reply)
 
-    # ── Run deterministic eligibility check if we have enough info ────────────
-    cert_type = session.get("certificate_type")
-    elig_result = None
-    if cert_type and cert_type in _CERT_AGENTS:
-        profile = UserProfile(**{k: v for k, v in session["user_profile"].items()
-                                  if k in UserProfile.model_fields})
-        agent = _CERT_AGENTS[cert_type]
-        elig_result = agent._evaluate_eligibility(profile)
-        session["eligibility_result"] = elig_result.model_dump()
-        if elig_result.outcome == "POTENTIALLY_ELIGIBLE":
-            session["current_step"] = WorkflowStep.ELIGIBILITY_ASSESSED.value
-
-    # ── Build the LLM prompt ──────────────────────────────────────────────────
-    session_context = _build_session_context(session)
-    rules_context = _load_rules_context(cert_type)
-
-    system_prompt = _SYSTEM_PROMPT.format(
-        session_context=session_context,
-        rules_context=rules_context,
-    )
-
-    # Append eligibility result to context if it just ran
-    if elig_result:
-        elig_note = f"\n\n[ELIGIBILITY CHECK RESULT — just computed deterministically]\n"
-        elig_note += f"Outcome: {elig_result.outcome}\n"
-        elig_note += f"Explanation: {elig_result.explanation}\n"
-        if elig_result.missing_information:
-            elig_note += f"Still need: {', '.join(elig_result.missing_information)}\n"
-        if elig_result.outcome == "POTENTIALLY_ELIGIBLE":
-            elig_note += "→ You can now tell the user they are eligible and present the document checklist.\n"
-        elif elig_result.outcome == "INSUFFICIENT_INFO":
-            elig_note += "→ Ask the user for the missing information listed above.\n"
-        system_prompt += elig_note
-
-    # Build langchain messages
-    lc_messages = [SystemMessage(content=system_prompt)]
-    for m in session["messages"]:
-        if m["role"] == "user":
-            lc_messages.append(HumanMessage(content=m["content"]))
+    agent = _CERT_AGENTS[session["certificate_type"]]
+    lead = ""
+    if newly_identified:
+        _apply_opportunistic(session, text)
+        rules = agent.rules
+        lead = await _llm_reply(session, text, lang, _TASK_INTRO) or t(
+            "intro_fallback",
+            lang,
+            service=rules["service_name"],
+            officer=rules["designated_officer"],
+            days=rules["time_limit_days"],
+        )
+    elif session["awaiting_field"]:
+        key = session["awaiting_field"]
+        if looks_like_question(text):
+            # A side question, not an answer: reply to it, then ask again.
+            lead = await _llm_reply(session, text, lang, _TASK_ANSWER)
         else:
-            lc_messages.append(AIMessage(content=m["content"]))
-    lc_messages.append(HumanMessage(content=user_message))
+            value = FIELD_SPECS[key].parse(text)
+            if value is None:
+                lead = t(f"hint_{key}", lang)  # couldn't understand: say so, ask again
+            else:
+                session["user_profile"][key] = value
+                session["awaiting_field"] = None
+                lead = t("ack", lang)
+    else:
+        lead = await _llm_reply(session, text, lang, _TASK_ANSWER)
 
-    # ── Call LLM ──────────────────────────────────────────────────────────────
-    llm = get_llm(temperature=0.3)
-    response = await llm.ainvoke(lc_messages)
-    ai_reply = response.content.strip()
+    reply = _join(lead, _advance(session, lang))
+    _remember(session, text, reply)
+    return build_response(session, reply)
 
-    # ── Persist messages to session ───────────────────────────────────────────
-    session["messages"].append({"role": "user", "content": user_message})
-    session["messages"].append({"role": "assistant", "content": ai_reply})
 
-    # Keep last 20 messages to avoid context overflow
-    if len(session["messages"]) > 20:
-        session["messages"] = session["messages"][-20:]
+# ── Documents ─────────────────────────────────────────────────────────────────
 
-    # ── Derive pending questions from eligibility ─────────────────────────────
-    pending = []
-    if elig_result and elig_result.missing_information:
-        pending = elig_result.missing_information
 
-    # ── Suggest documents once eligibility is confirmed ───────────────────────
-    suggested_docs: list[str] = []
-    if (cert_type and cert_type in _CERT_AGENTS
-            and session.get("current_step") == WorkflowStep.ELIGIBILITY_ASSESSED.value):
-        agent = _CERT_AGENTS[cert_type]
-        empty_checklist = agent._build_document_checklist([])
-        suggested_docs = [
-            item["document_name"]
-            for item in empty_checklist.checklist
-            if item["status"] == "MISSING"
-        ]
-        session["suggested_documents"] = suggested_docs
+def upload_block_reason(session: dict) -> Optional[str]:
+    """Why a document can't be attached right now (a message for the user), or None."""
+    lang = session["language"]
+    if not session["certificate_type"]:
+        return t("upload_need_cert", lang)
+    if session["stage"] == STAGE_SUBMITTED:
+        ref = (session["submission"] or {}).get("external_application_id", "")
+        return t("already_submitted", lang, ref=ref)
+    if session["stage"] == STAGE_NOT_ELIGIBLE:
+        return t("not_eligible_followup", lang)
+    return None
 
-    logger.info(
-        "[%s] step=%s cert=%s reply_len=%d",
-        session_id,
-        session["current_step"],
-        cert_type,
-        len(ai_reply),
+
+def resolve_document_type(session: dict, requested: str) -> Optional[str]:
+    """Map what the user picked to an official option for their certificate, or None.
+
+    This is what stops arbitrary strings being stored as a "document type".
+    """
+    agent = _CERT_AGENTS.get(session.get("certificate_type"))
+    if agent is None:
+        return None
+    wanted = _norm(requested)
+    for group in agent.rules.get("required_documents", {}).values():
+        for option in group.get("options", []):
+            if _norm(option) == wanted:
+                return option
+    return None
+
+
+def register_document(session: dict, doc: dict) -> dict:
+    """Record an uploaded document in the session and move the conversation on."""
+    lang = session["language"]
+    session["uploaded_documents"].append(doc)
+    received = t(
+        "doc_received", lang, doc_type=_pretty_type(doc["document_type"]), filename=doc["filename"]
     )
+    reply = _join(received, _advance(session, lang))
+    _remember(session, None, reply)
+    return build_response(session, reply)
 
+
+def remove_document(session: dict, document_id: str) -> Optional[dict]:
+    """Drop a document from the session. Returns None if it wasn't attached."""
+    lang = session["language"]
+    removed = next(
+        (d for d in session["uploaded_documents"] if d["document_id"] == document_id), None
+    )
+    if removed is None:
+        return None
+    session["uploaded_documents"].remove(removed)
+    reply = _join(
+        t("doc_removed", lang, doc_type=_pretty_type(removed["document_type"])),
+        _advance(session, lang),
+    )
+    _remember(session, None, reply)
+    return build_response(session, reply)
+
+
+# ── Submission ────────────────────────────────────────────────────────────────
+
+
+def build_application_payload(session: dict) -> dict:
+    """The complete application, as it will be handed to the government portal adapter."""
+    cert = session["certificate_type"]
+    agent = _CERT_AGENTS[cert]
+    docs = session["uploaded_documents"]
+    draft = agent._map_form_fields(_profile_model(session["user_profile"]), docs)
     return {
-        "reply": ai_reply,
-        "session_id": session_id,
-        "application_id": session.get("application_id"),
-        "certificate_type": cert_type,
-        "current_step": session["current_step"],
-        "pending_questions": pending,
-        "suggested_documents": suggested_docs,
+        "service_code": cert,
+        "form_fields": draft.form_fields,
+        "missing_fields": draft.missing_fields,
+        "ready": draft.ready_for_approval and session["stage"] == STAGE_READY_TO_SUBMIT,
+        "documents": [
+            {
+                "document_id": d["document_id"],
+                "document_type": d["document_type"],
+                "filename": d["filename"],
+            }
+            for d in docs
+        ],
     }
 
 
-def get_session(session_id: str) -> Optional[dict]:
-    return _SESSIONS.get(session_id)
+def try_begin_submit(session: dict) -> bool:
+    """Take the submit lock. False if a submit for this session is already in flight."""
+    if session["submitting"]:
+        return False
+    session["submitting"] = True
+    return True
 
 
-def clear_session(session_id: str) -> None:
-    _SESSIONS.pop(session_id, None)
+def end_submit(session: dict) -> None:
+    session["submitting"] = False
+
+
+def mark_submitted(session: dict, receipt: dict) -> dict:
+    lang = session["language"]
+    session["stage"] = STAGE_SUBMITTED
+    session["current_step"] = WorkflowStep.COMPLETE.value
+    session["awaiting_field"] = None
+    session["application_id"] = receipt["application_id"]
+    session["submission"] = receipt
+    reply = t("submitted", lang, ref=receipt["external_application_id"])
+    _remember(session, None, reply)
+    return build_response(session, reply)
+
+
+# ── Response ──────────────────────────────────────────────────────────────────
+
+
+def _checklist_view(agent: Any, session: dict) -> list[dict]:
+    result = agent._build_document_checklist(session["uploaded_documents"])
+    groups = agent.rules.get("required_documents", {})
+    items = []
+    for item in result.checklist:
+        group = groups.get(item["requirement_type"], {})
+        if group.get("group") == "ALL_MANDATORY":
+            options = [item["document_name"]]  # each mandatory document is its own row
+        else:
+            options = list(group.get("options", []))
+        items.append({**item, "options": options})
+    return items
+
+
+def build_response(session: dict, reply: str) -> dict:
+    """Everything the UI needs after any turn, as a ChatResponse-shaped dict."""
+    cert = session["certificate_type"]
+    lang = session["language"]
+    agent = _CERT_AGENTS.get(cert)
+
+    collected: list[dict] = []
+    checklist: list[dict] = []
+    if agent:
+        profile = session["user_profile"]
+        collected = [
+            {
+                "key": key,
+                "label": t(f"label_{key}", lang),
+                "value": format_value(key, profile[key], lang),
+            }
+            for key in FIELD_ORDER[cert]
+            if key in profile
+        ]
+        checklist = _checklist_view(agent, session)
+
+    return {
+        "reply": reply,
+        "session_id": session["session_id"],
+        "application_id": session["application_id"],
+        "certificate_type": cert,
+        "current_step": session["current_step"],
+        "stage": session["stage"],
+        "collected": collected,
+        "checklist": checklist,
+        "documents": [
+            {
+                "document_id": d["document_id"],
+                "document_type": d["document_type"],
+                "filename": d["filename"],
+                "verification_status": d["verification_status"],
+            }
+            for d in session["uploaded_documents"]
+        ],
+        "can_upload": session["stage"] in _UPLOAD_STAGES,
+        "ready_to_submit": session["stage"] == STAGE_READY_TO_SUBMIT,
+        "submission": session["submission"],
+    }

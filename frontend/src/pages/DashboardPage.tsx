@@ -12,6 +12,14 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: React.
   DRAFT_READY: { label: "Draft Ready", color: "bg-blue-100 text-blue-700", icon: <CheckCircle size={12} /> },
   AWAITING_USER_APPROVAL: { label: "Needs Approval", color: "bg-yellow-100 text-yellow-700", icon: <AlertCircle size={12} /> },
   SUBMISSION_SIMULATED: { label: "Submitted (Demo)", color: "bg-green-100 text-green-700", icon: <CheckCircle size={12} /> },
+  SUBMITTED_CONFIRMED: { label: "Submitted", color: "bg-green-100 text-green-700", icon: <CheckCircle size={12} /> },
+};
+
+// Each card opens the assistant with that certificate already chosen.
+const START_MESSAGE: Record<string, string> = {
+  INCOME_CERT: "I need an Income Certificate",
+  CASTE_CERT: "I need a Caste Certificate",
+  NCL_CERT: "I need a Non-Creamy Layer certificate",
 };
 
 export default function DashboardPage() {
@@ -22,7 +30,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchApplications();
-    api.get<GovernmentService[]>("/services").then((r) => setServices(r.data));
+    api
+      .get<GovernmentService[]>("/services")
+      .then((r) => setServices(r.data))
+      .catch(() => setServices([]));
   }, [fetchApplications]);
 
   return (
@@ -43,7 +54,9 @@ export default function DashboardPage() {
           {services.map((svc) => (
             <button
               key={svc.service_code}
-              onClick={() => navigate("/app/chat")}
+              onClick={() =>
+                navigate("/app/chat", { state: { start: START_MESSAGE[svc.service_code] ?? svc.service_name } })
+              }
               className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 hover:border-brand-300 hover:bg-brand-50 transition-all text-left group"
             >
               <div className="mt-0.5">
@@ -62,14 +75,6 @@ export default function DashboardPage() {
             </button>
           ))}
         </div>
-        <div className="mt-4 pt-4 border-t border-gray-100">
-          <button
-            onClick={() => navigate("/app/chat")}
-            className="btn-primary"
-          >
-            Chat with AI Assistant
-          </button>
-        </div>
       </div>
 
       {/* Applications list */}
@@ -78,7 +83,7 @@ export default function DashboardPage() {
         {applications.length === 0 ? (
           <div className="text-center py-12 text-gray-400">
             <p className="text-lg mb-2">No applications yet</p>
-            <p className="text-sm">Start a chat to begin your first application</p>
+            <p className="text-sm">Pick a certificate above to begin your first application</p>
           </div>
         ) : (
           <div className="space-y-3">
