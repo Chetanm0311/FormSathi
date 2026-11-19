@@ -26,6 +26,7 @@ import toast from "react-hot-toast";
 import clsx from "clsx";
 import { adminService, errorMessage } from "../services/adminService";
 import { downloadWithAuth } from "../services/downloadService";
+import { apiUrl } from "../services/apiUrl";
 import { FindingIcon, RecommendationBadge, StatusBadge } from "../components/admin/badges";
 import type { AdminApplicationDetail, AiReview } from "../types";
 import { useAuthStore } from "../store/authStore";
@@ -85,7 +86,7 @@ function DocumentRow({
     if (!doc.download_url) return;
     // Fetch as blob with the auth header so the server can check ownership
     try {
-      const res = await fetch(doc.download_url, {
+      const res = await fetch(apiUrl(doc.download_url), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error(await res.text());

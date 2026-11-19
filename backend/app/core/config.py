@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
     app_name: str = "FormSathi"
     api_prefix: str = "/api/v1"
+    # Browser origins allowed to call the API directly, comma separated. Only needed when the
+    # frontend calls the backend across origins (VITE_API_URL set). Behind a Vercel rewrite or
+    # the Vite dev proxy the browser sees one origin and CORS is not involved.
+    cors_origins: str = "http://localhost:5173,http://localhost:3000"
 
     # Database
     database_url: str = "postgresql+asyncpg://formsathi:formsathi@localhost:5432/formsathi"
@@ -75,6 +79,11 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "INFO"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """CORS_ORIGINS as a clean list (no blanks, no trailing slashes)."""
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
 
 settings = Settings()

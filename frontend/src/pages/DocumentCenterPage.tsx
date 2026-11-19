@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Trash2, Eye, CheckCircle, AlertCircle, Clock } from "lucide-react";
 import { listDocuments, deleteDocument } from "../services/documentService";
+import { openProtectedFile } from "../services/files";
 import type { Document, VerificationStatus } from "../types";
 import toast from "react-hot-toast";
 import clsx from "clsx";
@@ -88,15 +89,17 @@ export default function DocumentCenterPage() {
                 </span>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   {doc.download_url && (
-                    <a
-                      href={doc.download_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      onClick={() => {
+                        openProtectedFile(doc.download_url as string, "view").catch(() =>
+                          toast.error("Could not open the document.")
+                        );
+                      }}
                       className="text-gray-400 hover:text-gray-600 transition-colors"
                       title="View document"
                     >
                       <Eye size={16} />
-                    </a>
+                    </button>
                   )}
                   <button
                     onClick={() => handleDelete(doc.id)}

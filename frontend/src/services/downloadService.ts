@@ -8,6 +8,7 @@
  */
 
 import { useAuthStore } from "../store/authStore";
+import { apiUrl } from "./apiUrl";
 
 /**
  * Fetch `url` with the current Bearer token and trigger a browser download.
@@ -19,7 +20,7 @@ import { useAuthStore } from "../store/authStore";
 export async function downloadWithAuth(url: string, filename: string): Promise<void> {
   const token = useAuthStore.getState().token;
 
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 

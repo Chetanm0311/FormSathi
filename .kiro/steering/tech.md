@@ -30,7 +30,19 @@
 Set in `backend/.env` (template: `backend/.env.example`): `APP_ENV`, `SECRET_KEY`, `DATABASE_URL`,
 `DATABASE_URL_SYNC`, `LLM_PROVIDER` and the per-provider keys, `AGENT_LLM_OVERRIDES`,
 `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME`, `GOV_PORTAL_MODE`, `STORAGE_BACKEND`,
-`MAX_UPLOAD_MB`, `LOG_LEVEL`. Never commit real secrets.
+`MAX_UPLOAD_MB`, `CORS_ORIGINS`, `LOG_LEVEL`. Never commit real secrets.
+
+Frontend: optional `VITE_API_URL` (template: `frontend/.env.example`). Unset means same origin.
+
+## Deployment
+
+- **Frontend** goes on Vercel (`frontend/vercel.json` rewrites `/api/*` to the backend and falls
+  back to `index.html` for React Router). Set the Vercel project's Root Directory to `frontend`.
+- **Backend** goes on a container host (Render, Railway, Fly.io), not Vercel serverless: PaddleOCR is
+  too large and uploads are slow. It needs managed Postgres with the `vector` extension, and
+  `alembic upgrade head` before `uvicorn`.
+- In production use a hosted LLM (`openai`, `anthropic` or `bedrock`, not `ollama`) and
+  `STORAGE_BACKEND=s3`. Local disk is wiped on deploy.
 
 ## Common commands
 
