@@ -1,22 +1,19 @@
-"""Eligibility check endpoint."""
+"""Eligibility check endpoint.
 
-from fastapi import APIRouter, Depends
+The answer comes from the deterministic rules engine in app.validation.eligibility; no agent
+or LLM is involved, so the same input always gives the same outcome.
+"""
 
-from app.agents.caste_cert_agent import CasteCertAgent
-from app.agents.income_cert_agent import IncomeCertAgent
-from app.agents.non_creamiliar_agent import NonCreamlierAgent
-from app.agents.state import UserProfile
+from fastapi import APIRouter, Depends, HTTPException
+
 from app.api.v1.dependencies import get_current_user
 from app.models.user import User
 from app.schemas.eligibility import EligibilityCheckRequest, EligibilityResult
+from app.validation.eligibility import evaluate_eligibility
+from app.validation.models import UserProfile
+from app.validation.rules import UnknownServiceError, load_rules
 
 router = APIRouter(prefix="/eligibility", tags=["eligibility"])
-
-_AGENTS = {
-    "INCOME_CERT": IncomeCertAgent(),
-    "CASTE_CERT": CasteCertAgent(),
-    "NCL_CERT": NonCreamlierAgent(),
-}
 
 
 @router.post("/check", response_model=EligibilityResult)
@@ -24,13 +21,13 @@ async def check_eligibility(
     req: EligibilityCheckRequest,
     current_user: User = Depends(get_current_user),
 ):
-    agent = _AGENTS.get(req.service_code.upper())
-    if not agent:
-        from fastapi import HTTPException
+    try:
+        load_rules(req.service_code)
+    except UnknownServiceError:
         raise HTTPException(status_code=404, detail=f"Service '{req.service_code}' not supported")
 
     profile = UserProfile(**req.user_data)
-    result = agent._evaluate_eligibility(profile)
+    result = evaluate_eligibility(req.service_code, profile)
 
     return EligibilityResult(
         service_code=req.service_code,

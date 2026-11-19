@@ -6,8 +6,8 @@ here comes from the deterministic flow.
 
 import pytest
 
-from app.agents import conversation_manager as cm
-from app.agents.chat_flow import (
+from app.agents.chat_assistant import conversation as cm
+from app.validation.chat_input import (
     looks_like_question,
     parse_caste_category,
     parse_income,
@@ -71,10 +71,19 @@ class TestParsers:
 
 @pytest.fixture(autouse=True)
 def no_llm(monkeypatch):
-    async def _no_reply(*_args, **_kwargs):
-        return ""
+    """Stub out all LLM calls so the deterministic flow can be tested without a model."""
+    from app.agents.base import BaseAgent
+    from app.agents.navigation_agent.agent import NavigationAgent
 
-    monkeypatch.setattr(cm, "_llm_reply", _no_reply)
+    async def _no_llm_say(self, *_args, fallback: str = "", **_kwargs) -> str:
+        return fallback
+
+    async def _always_apply(self, message: str) -> str:
+        # In tests, any certificate mention is treated as an application intent.
+        return "APPLY"
+
+    monkeypatch.setattr(BaseAgent, "_llm_say", _no_llm_say)
+    monkeypatch.setattr(NavigationAgent, "_classify_intent", _always_apply)
     cm._SESSIONS.clear()
     yield
     cm._SESSIONS.clear()
@@ -129,12 +138,14 @@ class TestIncomeCertificateFlow:
         for a in ["Maharashtra", "Pune", "Rahul Sharma", "Flat 4, MG Road, Pune 411001"]:
             await say(a)
         session = cm.get_session("s1")
+        # Register all 3 required groups: identity, address, income
         for dt in ["Aadhaar Card", "Ration Card", "Income tax statement letter"]:
             cm.register_document(session, {"document_id": dt, "document_type": dt,
                                            "filename": "x.pdf", "verification_status": "PENDING"})
         assert session["stage"] == "READY_TO_SUBMIT"
 
-        r = cm.remove_document(session, "Ration Card")
+        # Remove the only income proof — that group becomes missing again
+        r = cm.remove_document(session, "Income tax statement letter")
         assert r["stage"] == "AWAITING_DOCUMENTS" and not r["ready_to_submit"]
         assert cm.remove_document(session, "nope") is None
 

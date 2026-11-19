@@ -11,6 +11,11 @@
   "eligibility_rules": [
     {
       "rule_id": "NCL_ELIG_001",
+      "label": "Resident of Maharashtra",
+      "missing_label": "state of residence",
+      "missing_message": "State of residence not provided",
+      "pass_message": "Applicant is a Maharashtra resident",
+      "fail_message": "Applicant is from {actual}, not Maharashtra",
       "description": "Applicant must be a resident of Maharashtra",
       "field": "state",
       "operator": "equals",
@@ -19,6 +24,11 @@
     },
     {
       "rule_id": "NCL_ELIG_002",
+      "label": "Has caste certificate",
+      "missing_label": "whether you have a caste certificate",
+      "missing_message": "Not confirmed whether applicant has a caste certificate",
+      "pass_message": "Caste certificate available",
+      "fail_message": "Caste certificate is mandatory for NCL. Please apply for it first.",
       "description": "Applicant must have a valid caste certificate (OBC/VJNT/SBC category)",
       "field": "has_caste_certificate",
       "operator": "equals",
@@ -27,6 +37,11 @@
     },
     {
       "rule_id": "NCL_ELIG_003",
+      "label": "Annual family income ≤ ₹{limit:,}",
+      "missing_label": "annual family income",
+      "missing_message": "Annual family income not provided",
+      "pass_message": "Family income ₹{actual:,.0f} is within the NCL limit",
+      "fail_message": "Family income ₹{actual:,.0f} exceeds the NCL ceiling of ₹{limit:,}",
       "description": "Annual family income must not exceed ₹8,00,000 (as per current NCL norms)",
       "field": "annual_family_income",
       "operator": "less_than_or_equal",
@@ -36,6 +51,7 @@
   ],
   "required_documents": {
     "proof_of_identity": {
+      "label": "Proof of Identity (any one)",
       "group": "ANY_ONE",
       "options": [
         "PAN Card",
@@ -46,6 +62,7 @@
       ]
     },
     "proof_of_address": {
+      "label": "Proof of Address (any one)",
       "group": "ANY_ONE",
       "options": [
         "Passport",
@@ -60,6 +77,7 @@
       ]
     },
     "mandatory_documents": {
+      "label": "Mandatory: Income Proof + Caste Certificate",
       "group": "ALL_MANDATORY",
       "options": [
         "Income proof",

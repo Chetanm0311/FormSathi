@@ -18,8 +18,10 @@ class Settings(BaseSettings):
     database_url_sync: str = "postgresql+psycopg2://formsathi:formsathi@localhost:5432/formsathi"
 
     # ── LLM Provider ──────────────────────────────────────────────────────
-    # Set LLM_PROVIDER=ollama to use local Ollama, or LLM_PROVIDER=openai for OpenAI.
-    llm_provider: str = "ollama"  # "ollama" | "openai"
+    # One default provider for every agent. Supported: ollama | openai | anthropic | bedrock
+    # ("claude" is accepted as an alias for anthropic). Individual agents can use a different
+    # provider/model through AGENT_LLM_OVERRIDES (see below).
+    llm_provider: str = "ollama"
 
     # Ollama (used when llm_provider=ollama)
     # Inside Docker on macOS, host.docker.internal resolves to the host machine.
@@ -29,6 +31,23 @@ class Settings(BaseSettings):
     # OpenAI (used when llm_provider=openai)
     openai_api_key: str = "sk-no-key-needed-for-ollama"
     openai_model: str = "gpt-4o"
+
+    # Claude through Anthropic's own API (used when llm_provider=anthropic)
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+
+    # Claude (or another model) on AWS Bedrock (used when llm_provider=bedrock).
+    # Credentials come from the standard AWS chain: an IAM role in production, or the
+    # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY variables below for local development.
+    # BEDROCK_MODEL_ID must be a model or inference profile enabled in YOUR AWS account.
+    bedrock_model_id: str = ""
+    bedrock_region: str = ""  # empty -> AWS_REGION
+
+    # Per-agent choice of provider/model, as a JSON object keyed by agent name, e.g.
+    #   {"chat_assistant": {"provider": "ollama"},
+    #    "admin_review": {"provider": "anthropic", "model": "claude-sonnet-5-5"}}
+    # Agents not listed use LLM_PROVIDER. Leave empty to use one provider everywhere.
+    agent_llm_overrides: str = ""
 
     # Admin account, created/updated at startup. Empty = no admin is seeded.
     # In development only, a demo admin is used if these are left unset (see main.py).

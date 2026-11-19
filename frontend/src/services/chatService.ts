@@ -1,5 +1,11 @@
 import api from "./api";
-import type { ChatResponse } from "../types";
+import type { ChatResponse, ChatRestoreResponse } from "../types";
+
+/** The user's latest saved conversation, or null if they have none (the API answers 204). */
+export const fetchCurrentSession = async (): Promise<ChatRestoreResponse | null> => {
+  const res = await api.get<ChatRestoreResponse>("/chat/session/current");
+  return res.status === 204 || !res.data ? null : res.data;
+};
 
 export const sendMessage = async (
   message: string,

@@ -49,6 +49,7 @@ export default function ChatPage() {
     isLoading,
     isUploading,
     isSubmitting,
+    isRestoring,
     send,
     upload,
     removeDocument,
@@ -80,6 +81,14 @@ export default function ChatPage() {
   const finished = stage === "SUBMITTED" || stage === "NOT_ELIGIBLE";
   const busy = isLoading || isUploading || isSubmitting;
   const missing = checklist.filter((c) => c.status === "MISSING");
+
+  // Coming back to the page (or refreshing it): reload the saved conversation from the server.
+  // A dashboard card starts a new conversation instead, so skip the reload in that case.
+  useEffect(() => {
+    const start = (location.state as { start?: string } | null)?.start;
+    if (!start) void useChatStore.getState().restore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Dashboard cards open the chat with a certificate already chosen.
   useEffect(() => {
@@ -199,7 +208,11 @@ export default function ChatPage() {
 
         {/* Messages */}
         <div className="flex-1 overflow-auto px-6 py-6 space-y-4 bg-gray-50">
-          {messages.length === 0 && (
+          {messages.length === 0 && isRestoring && (
+            <p className="text-center text-sm text-gray-400 py-12">Loading your conversation…</p>
+          )}
+
+          {messages.length === 0 && !isRestoring && (
             <div className="text-center py-12">
               <div className="text-5xl mb-4">🪔</div>
               <h2 className="text-xl font-semibold text-gray-900 mb-2">Namaste! I'm FormSathi</h2>

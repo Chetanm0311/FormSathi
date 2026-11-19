@@ -11,12 +11,14 @@ import type {
   WorkflowStep,
 } from "../types";
 import {
+  fetchCurrentSession,
   sendMessage,
   uploadChatDocument,
   removeChatDocument,
   submitChat,
 } from "../services/chatService";
 import api from "../services/api";
+import { useAuthStore } from "./authStore";
 import { nanoid } from "./nanoid";
 
 /** The part of the state that mirrors the server's snapshot after every turn. */
@@ -50,11 +52,18 @@ const EMPTY: Snapshot = {
 
 interface ChatState extends Snapshot {
   messages: ChatMessage[];
+  /** Which user the messages above belong to, so they aren't shown to someone else. */
+  ownerId: string | null;
+  isRestoring: boolean;
   isLoading: boolean;
   isUploading: boolean;
   isSubmitting: boolean;
   language: string;
   setLanguage: (lang: string) => void;
+  /** Reload the user's saved conversation from the server (after a page refresh). */
+  restore: () => Promise<void>;
+  /** Forget everything held in the browser (e.g. on sign out). Does not touch the server. */
+  clearLocal: () => void;
   send: (message: string) => Promise<void>;
   upload: (documentType: string, file: File) => Promise<void>;
   removeDocument: (documentId: string) => Promise<void>;
@@ -132,12 +141,48 @@ export const useChatStore = create<ChatState>((set, get) => {
   return {
     ...EMPTY,
     messages: [],
+    ownerId: null,
+    isRestoring: false,
     isLoading: false,
     isUploading: false,
     isSubmitting: false,
     language: "en",
 
     setLanguage: (lang) => set({ language: lang }),
+
+    restore: async () => {
+      // A different person signed in on this tab: drop the previous user's conversation.
+      const userId = useAuthStore.getState().userId;
+      if (get().ownerId !== userId) {
+        get().clearLocal();
+        set({ ownerId: userId });
+      }
+      // Already showing a conversation (e.g. navigating between pages): nothing to reload.
+      if (get().sessionId || get().messages.length > 0) return;
+      set({ isRestoring: true });
+      try {
+        const saved = await fetchCurrentSession();
+        // The user may have started typing while this loaded; don't overwrite that.
+        if (saved && !get().sessionId && get().messages.length === 0) {
+          set({
+            ...fromResponse(saved),
+            messages: saved.history.map((m) => ({
+              id: nanoid(),
+              role: m.role,
+              content: m.content,
+              timestamp: new Date(),
+            })),
+          });
+        }
+      } catch {
+        // No saved conversation or the server is unreachable: start fresh as before.
+      } finally {
+        set({ isRestoring: false });
+      }
+    },
+
+    clearLocal: () =>
+      set({ ...EMPTY, messages: [], isLoading: false, isUploading: false, isSubmitting: false }),
 
     send: async (message: string) => {
       const userMsg: ChatMessage = {
@@ -146,7 +191,11 @@ export const useChatStore = create<ChatState>((set, get) => {
         content: message,
         timestamp: new Date(),
       };
-      set((s) => ({ messages: [...s.messages, userMsg], isLoading: true }));
+      set((s) => ({
+        messages: [...s.messages, userMsg],
+        isLoading: true,
+        ownerId: useAuthStore.getState().userId,
+      }));
 
       try {
         const { sessionId, language } = get();

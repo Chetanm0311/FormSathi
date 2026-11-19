@@ -1,14 +1,15 @@
-"""Unit tests for the admin review agent's pure functions (no DB, no LLM)."""
+"""Unit tests for the admin review checks (app.validation.admin_checks): pure functions,
+no DB and no LLM."""
 
-from app.agents.admin_review_agent import (
+from app.validation.admin_checks import (
     APPROVE,
     NEEDS_ATTENTION,
     REJECT,
-    _name_match,
-    _profile_from_fields,
     decide,
     run_checks,
 )
+from app.validation.admin_checks import name_match as _name_match
+from app.validation.admin_checks import profile_from_fields as _profile_from_fields
 
 # What a finished chat actually stores: the form field is `applicant_name`, not `name`.
 INCOME_FIELDS = {

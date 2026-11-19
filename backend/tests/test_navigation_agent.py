@@ -1,9 +1,9 @@
-"""Unit tests for NavigationAgent service detection."""
+"""Unit tests for service detection (deterministic keyword matching, used by the chat)."""
 
 import pytest
 
-from app.agents.navigation_agent import detect_certificate_type
-from app.agents.state import CertificateType
+from app.validation.models import CertificateType
+from app.validation.service_detection import detect_certificate_type
 
 
 class TestServiceDetection:

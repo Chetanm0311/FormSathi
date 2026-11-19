@@ -11,6 +11,11 @@
   "eligibility_rules": [
     {
       "rule_id": "INCOME_ELIG_001",
+      "label": "Resident of Maharashtra",
+      "missing_label": "state of residence",
+      "missing_message": "State of residence not provided",
+      "pass_message": "Applicant is a Maharashtra resident",
+      "fail_message": "Applicant is from {actual}, not Maharashtra",
       "description": "Applicant must be a resident of Maharashtra",
       "field": "state",
       "operator": "equals",
@@ -19,6 +24,10 @@
     },
     {
       "rule_id": "INCOME_ELIG_002",
+      "label": "Valid district provided",
+      "missing_label": "district name",
+      "missing_message": "District name not provided",
+      "pass_message": "District: {actual}",
       "description": "Applicant must provide a valid district name",
       "field": "district",
       "operator": "not_empty",
@@ -27,6 +36,7 @@
   ],
   "required_documents": {
     "proof_of_identity": {
+      "label": "Proof of Identity (any one)",
       "group": "ANY_ONE",
       "options": [
         "PAN Card",
@@ -39,6 +49,7 @@
       ]
     },
     "proof_of_address": {
+      "label": "Proof of Address (any one)",
       "group": "ANY_ONE",
       "options": [
         "Voter ID",
@@ -51,6 +62,7 @@
       ]
     },
     "proof_of_income": {
+      "label": "Proof of Income (any one)",
       "group": "ANY_ONE",
       "options": [
         "Income tax statement letter",

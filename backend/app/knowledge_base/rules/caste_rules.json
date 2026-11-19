@@ -11,6 +11,11 @@
   "eligibility_rules": [
     {
       "rule_id": "CASTE_ELIG_001",
+      "label": "Resident of Maharashtra",
+      "missing_label": "state of residence",
+      "missing_message": "State of residence not provided",
+      "pass_message": "Applicant is a Maharashtra resident",
+      "fail_message": "Applicant is from {actual}, not Maharashtra",
       "description": "Applicant must be a resident of Maharashtra",
       "field": "state",
       "operator": "equals",
@@ -19,6 +24,10 @@
     },
     {
       "rule_id": "CASTE_ELIG_002",
+      "label": "Recognized caste category",
+      "missing_label": "caste category (SC/ST/OBC/VJNT/SBC etc.)",
+      "missing_message": "Caste category not provided",
+      "pass_message": "Category: {actual}",
       "description": "Applicant must belong to a recognized Scheduled Caste, Scheduled Tribe, or Other Backward Class",
       "field": "caste_category",
       "operator": "not_empty",
@@ -26,6 +35,10 @@
     },
     {
       "rule_id": "CASTE_ELIG_003",
+      "label": "Caste name provided",
+      "missing_label": "specific caste name",
+      "missing_message": "Specific caste name not provided",
+      "pass_message": "Caste: {actual}",
       "description": "Applicant must provide the caste name",
       "field": "caste_name",
       "operator": "not_empty",
@@ -34,6 +47,7 @@
   ],
   "required_documents": {
     "proof_of_identity": {
+      "label": "Proof of Identity (any one)",
       "group": "ANY_ONE",
       "options": [
         "PAN Card",
@@ -46,6 +60,7 @@
       ]
     },
     "proof_of_address": {
+      "label": "Proof of Address (any one)",
       "group": "ANY_ONE",
       "options": [
         "Passport",
@@ -61,6 +76,7 @@
       ]
     },
     "other_documents": {
+      "label": "Supporting Caste Documents (any one)",
       "group": "ANY_ONE",
       "options": [
         "Caste Certificate of the Father",

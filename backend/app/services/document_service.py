@@ -22,6 +22,8 @@ from app.schemas.document import (
     ValidationResponse,
 )
 from app.storage.factory import get_storage_backend
+from app.validation.checklist import build_document_checklist
+from app.validation.rules import UnknownServiceError, load_rules
 
 ALLOWED_UPLOAD_TYPES = {"image/jpeg", "image/jpg", "image/png", "application/pdf"}
 
@@ -180,19 +182,15 @@ class DocumentService:
         user_id: uuid.UUID,
         db: AsyncSession,
     ) -> ValidationResponse:
-        """Validate uploaded documents against service requirements."""
-        import json
+        """Validate uploaded documents against service requirements.
 
-        rules_dir = os.path.join(
-            os.path.dirname(__file__), "..", "knowledge_base", "rules"
-        )
-        fname = f"{service_code.lower().replace('_cert', '')}_rules.json"
-        rules_path = os.path.join(rules_dir, fname)
-        if not os.path.exists(rules_path):
+        Which documents count, and how names are matched, is decided by the same validator
+        the chat uses (app.validation.checklist), so this endpoint and the chat agree.
+        """
+        try:
+            load_rules(service_code)
+        except UnknownServiceError:
             raise HTTPException(status_code=404, detail=f"Rules not found for {service_code}")
-
-        with open(rules_path) as f:
-            rules = json.load(f)
 
         # Get user's uploaded documents
         docs = await db.scalars(
@@ -201,46 +199,14 @@ class DocumentService:
                 UserDocument.is_deleted == False,  # noqa: E712
             )
         )
-        uploaded_types = {d.document_type.upper() for d in docs}
-
-        checklist = []
-        required_groups = rules.get("required_documents", {})
-
-        for group_key, group_data in required_groups.items():
-            options = [o.upper() for o in group_data.get("options", [])]
-            is_mandatory_all = group_data.get("group") == "ALL_MANDATORY"
-
-            if is_mandatory_all:
-                for opt in options:
-                    found = opt in uploaded_types or any(opt in t for t in uploaded_types)
-                    checklist.append(
-                        DocumentChecklistItem(
-                            requirement_type=group_key,
-                            document_name=opt.title(),
-                            status="AVAILABLE" if found else "MISSING",
-                            notes="Mandatory document",
-                        )
-                    )
-            else:
-                found = bool(uploaded_types & set(options)) or any(
-                    any(opt in t for opt in options) for t in uploaded_types
-                )
-                checklist.append(
-                    DocumentChecklistItem(
-                        requirement_type=group_key,
-                        document_name=group_key.replace("_", " ").title() + " (any one)",
-                        status="AVAILABLE" if found else "MISSING",
-                        notes="Any one of the listed documents is acceptable",
-                    )
-                )
-
-        missing = sum(1 for i in checklist if i.status == "MISSING")
-        needs_review = sum(1 for i in checklist if i.status == "NEEDS_REVIEW")
+        result = build_document_checklist(
+            service_code, [{"document_type": d.document_type} for d in docs]
+        )
 
         return ValidationResponse(
             application_id=str(application_id),
-            is_complete=(missing == 0),
-            checklist=checklist,
-            missing_count=missing,
-            needs_review_count=needs_review,
+            is_complete=result.is_complete,
+            checklist=[DocumentChecklistItem(**item) for item in result.checklist],
+            missing_count=result.missing_count,
+            needs_review_count=result.needs_review_count,
         )

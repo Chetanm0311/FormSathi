@@ -7,7 +7,13 @@ FormSathi is an AI-powered assistant for Maharashtra government certificate appl
 ## Requirements
 
 ### REQ-001: Multi-Agent Orchestration
-The system shall use a LangGraph-based OrchestratorAgent that routes user requests to specialized certificate agents (IncomeCertAgent, CasteCertAgent, NonCreamlierAgent) and a NavigationAgent.
+The system shall use a LangGraph orchestrator (`app/agents/orchestrator/graph.py`) that routes user requests between a NavigationAgent (service discovery, APPLY vs QUESTION intent, portal guidance), a CertificateAgent (one class serving Income, Caste and NCL), a DocumentVerificationAgent and an AdminReviewAgent. Every agent extends `BaseAgent`, loads its role from `app/prompts/<agent>/role.md`, and falls back to scripted text when the LLM is unavailable.
+
+### REQ-001a: Pluggable LLM
+Each agent shall obtain its model through `get_llm(agent=...)`. Ollama, OpenAI, Anthropic and Amazon Bedrock shall be selectable by configuration (`LLM_PROVIDER`, `AGENT_LLM_OVERRIDES`) with no code change.
+
+### REQ-001b: Review and issue
+A submitted application shall be reviewed by an admin, assisted by an advisory AI review (deterministic checks plus an LLM summary). On approval a certificate number is issued and the applicant can download the certificate PDF. On rejection the applicant sees the reason.
 
 ### REQ-002: Conversational Interface
 The system shall provide a chat interface that supports English, Hindi, and Marathi queries.
@@ -28,7 +34,7 @@ The system shall maintain application state through: INITIATED → SERVICE_IDENT
 The system shall provide a mock government portal adapter that returns clearly labeled SIMULATED responses. Real government API submission is a future integration.
 
 ### REQ-008: Modular Certificate Services
-Each certificate service shall be self-contained. Adding a new certificate type requires only: a new agent file, a rules JSON, and a DB seed record — no changes to core orchestration.
+Adding a new certificate type shall require only a rules JSON and a DB seed record. The CertificateAgent is data-driven, so no new agent class is needed.
 
 ### REQ-009: Knowledge Base with RAG
 Government service requirements shall be stored in PostgreSQL with pgvector embeddings for semantic retrieval, with source metadata (URL, publication date, verification date).
@@ -43,18 +49,17 @@ All document access shall require user-level authorization. Downloads shall use 
 ```
 backend/app/
 ├── agents/
-│   ├── state.py                # FormSathiState TypedDict
-│   ├── orchestrator.py         # OrchestratorAgent (LangGraph)
-│   ├── base_cert_agent.py      # Abstract base for cert agents
-│   ├── income_cert_agent.py    # Income certificate specialist
-│   ├── caste_cert_agent.py     # Caste certificate specialist
-│   ├── non_creamiliar_agent.py # NCL certificate specialist
-│   ├── navigation_agent.py     # Portal navigation guidance
-│   └── tools/                  # LangGraph tool definitions
-│       ├── knowledge_tools.py
-│       ├── eligibility_tools.py
-│       ├── document_tools.py
-│       └── application_tools.py
+│   ├── base.py                       # BaseAgent: lazy LLM, role prompt, _llm_say with fallback
+│   ├── state.py                      # FormSathiState TypedDict
+│   ├── orchestrator/graph.py         # LangGraph StateGraph
+│   ├── navigation_agent/             # discovery, intent, portal guidance
+│   ├── certificate_agent/            # Income, Caste, NCL (data-driven)
+│   ├── document_verification_agent/  # OCR + identity verdict
+│   ├── admin_review_agent/           # advisory review for the officer
+│   └── chat_assistant/conversation.py  # sessions + HTTP/graph bridge
+├── llm/                              # provider registry (ollama, openai, anthropic, bedrock)
+├── prompts/                          # role.md per agent, shared guardrails
+├── validation/                       # deterministic validators (no LLM)
 ├── api/v1/
 │   ├── auth.py
 │   ├── services.py

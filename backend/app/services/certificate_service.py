@@ -572,54 +572,104 @@ def _ncl_cert_story(data: CertificateData, s: dict) -> list:
     fiscal_year = f.get("fiscal_year") or f"{issued_at.year - 1}-{str(issued_at.year)[-2:]}"
     valid_till  = issued_at + timedelta(days=365)
 
+    father_name = f.get("father_name") or f.get("guardian_name") or ""
+    # Validity: sample issued 12/10/2020 is valid to 31-Mar-2023, i.e. 31 March two
+    # years after the end of the financial year of issue. Verify against current rules.
+    fy_end_year = issued_at.year + 1 if issued_at.month >= 4 else issued_at.year
+    valid_upto = datetime(fy_end_year + 2, 3, 31)
+    cat_full_map = {
+        "OBC":  "Other Backward Class",
+        "VJNT": "Vimukta Jati and Nomadic Tribe",
+        "SBC":  "Special Backward Category",
+        "NT":   "Nomadic Tribe",
+    }
+    cat_full = cat_full_map.get(caste_cat, caste_cat)
+    year = issued_at.year
+    serial_suffix = data.certificate_number.replace("FS-CERT-", "").replace(f"{year}-", "")
+    cert_serial = f"DHU/NCL/DHL/{caste_cat}/{serial_suffix}/{year}"
+
     story: list = []
-    story += _office_header(data, s)
+
+    # Header — Form B-2 (Amended), Rule 5(5)(4)(IV): one sheet with Part-A (caste)
+    # and Part-B (non-creamy layer), as issued on Aaple Sarkar.
+    story.append(Paragraph("Form B-2 (Amended)", s["office"]))
+    story.append(Paragraph("RULE 5(5)(4)(IV)", s["cert_title"]))
+    story.append(Spacer(1, 3 * mm))
+    story.append(Paragraph(
+        "<b>Form of Caste Certificate to be issued to Other Backward Classes, Vimukta Jati (A), "
+        "Nomadic Tribes (B, C &amp; D), Special Backward Class, Educationally and Socially "
+        "Backward Class and Special Backward Class (A) and its synonyms belonging to the "
+        "State of Maharashtra.</b>",
+        ParagraphStyle("b2hdr", parent=s["body_small"], alignment=TA_CENTER),
+    ))
+    story.append(Spacer(1, 3 * mm))
+
     story += _docs_verified(data, s)
 
-    story.append(Paragraph("NON-CREAMY LAYER CERTIFICATE", s["cert_title"]))
-    story.append(Spacer(1, 6 * mm))
+    # Registration row: Reg./Case No, Year, Outward No, Dated
+    reg_tbl = Table(
+        [
+            [Paragraph("SDO/Non Creamy OBC", s["body_small"]),
+             Paragraph(f"Reg./Case No : <b>{data.application_reference or '—'}</b>", s["body_small"]),
+             Paragraph(f"Year : <b>{fiscal_year}</b>", s["body_small"])],
+            [Paragraph("", s["body_small"]),
+             Paragraph(f"Outward No : <b>{data.certificate_number}</b>", s["body_small"]),
+             Paragraph(f"Dated : <b>{_fmt_date(issued_at)}</b>", s["body_small"])],
+        ],
+        colWidths=[40 * mm, 80 * mm, 50 * mm],
+    )
+    reg_tbl.setStyle(TableStyle([
+        ("LEFTPADDING",   (0, 0), (-1, -1), 0),
+        ("TOPPADDING",    (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+    ]))
+    story.append(reg_tbl)
+    story.append(Spacer(1, 5 * mm))
 
+    # ── PART-A: Caste certificate ──
+    story.append(Paragraph("CASTE CERTIFICATE (PART-A)", s["cert_title"]))
+    story.append(Spacer(1, 3 * mm))
+    para1 = f"This is to certify that <b>{data.applicant_name}</b>"
+    if father_name:
+        para1 += f" Son/Daughter of <b>{father_name}</b>"
+    para1 += (
+        f" of village <b>{village}</b>, taluka <b>{taluka}</b>, district <b>{district}</b> "
+        f"of the State of Maharashtra belongs to the <b>{caste_name}</b> caste which is "
+        f"recognised as <b>{cat_full}</b> under the Government Resolution No "
+        "CBC-10/2008/P.K.597 Revised/MVK dated 30/01/2014 as amended from time to time."
+    )
+    story.append(Paragraph(para1, s["body"]))
+    story.append(Spacer(1, 2 * mm))
     story.append(Paragraph(
-        f"This is to certify that <b>{data.applicant_name}</b>, "
-        f"resident of village / address <b>{village}</b>, "
-        f"Taluka <b>{taluka}</b>, District <b>{district}</b>, "
-        f"State <b>Maharashtra</b>, belonging to the "
-        f"<b>{caste_cat}</b> category (<b>{caste_name}</b> caste), "
-        "whose annual family income is within the prescribed limit for the "
-        "Non-Creamy Layer (NCL) as per Government of India norms "
-        "(currently Rs. 8,00,000 per annum), "
-        "is hereby certified as belonging to the <b>Non-Creamy Layer</b>.",
+        f"<b>{data.applicant_name}</b> and/or his/her family ordinarily reside(s) in village "
+        f"<b>{village}</b>, taluka <b>{taluka}</b>, district <b>{district}</b> of the State of "
+        "Maharashtra.",
         s["body"],
     ))
     story.append(Spacer(1, 5 * mm))
 
-    # Income table
-    tbl = Table(
-        [
-            [Paragraph("<b>Year</b>",                  s["tbl_hdr"]),
-             Paragraph("<b>Annual Family Income (Rs.)</b>", s["tbl_hdr"]),
-             Paragraph("<b>Amount in Words</b>",       s["tbl_hdr"])],
-            [Paragraph(fiscal_year,    s["tbl_cell"]),
-             Paragraph(income_display, s["tbl_cell"]),
-             Paragraph(income_words,   s["tbl_cell"])],
-        ],
-        colWidths=[35 * mm, 65 * mm, 70 * mm],
-    )
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (-1, 0), _HEADER),
-        ("BOX",           (0, 0), (-1, -1), 1,   _BORDER),
-        ("INNERGRID",     (0, 0), (-1, -1), 0.5, _BORDER),
-        ("TOPPADDING",    (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 4),
-        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
-    ]))
-    story.append(tbl)
-    story.append(Spacer(1, 5 * mm))
-
+    # ── PART-B: Non-creamy layer certificate ──
+    story.append(Paragraph("NON-CREAMY LAYER CERTIFICATE (PART-B)", s["cert_title"]))
+    story.append(Spacer(1, 3 * mm))
     story.append(Paragraph(
-        f"This certificate is valid until <b>{_fmt_date_long(valid_till)}</b>.",
+        f"This is to certify that <b>{data.applicant_name}</b> does <b>not</b> belong to the "
+        "persons/sections (Creamy-layer) mentioned in the Government of Maharashtra Gazette, "
+        "Part IV-B, dated 29th January 2004, Maharashtra State Public Service Commission "
+        "(Reservation for S.C./S.T./D.T.(V.J.)/N.T., S.B.C. &amp; O.B.C.) Act, 2001 and "
+        "instructions and guidelines laid down in the Government Resolution, Social Justice, "
+        "Cultural Affairs, Sports and Special Assistance Department No. "
+        "CBC-10/2001/Pra.Kra.120/Mavak-5, dated 1st November 2001, "
+        "CBC-1094/Pra.Kra.86/Mavak-5, dated 16th June 1994, CBC-1094/Pra.Kra.86/Mavak-5, "
+        "dated 5th June 1997 and Government Resolution No. CBC-10/2001/Pra.Kra.111/Mavak-5, "
+        "dated 29th May 2003 and Government Resolution No. VJNT-2014/C.R.118/VJNT-1, "
+        "dated 31st July 2014 and Government Resolution No. CBC-10/2008/Pra.Kra.697/VJNT-1, "
+        "dated 16 Dec 2017.",
+        s["body"],
+    ))
+    story.append(Spacer(1, 2 * mm))
+    story.append(Paragraph(
+        f"This Certificate is valid for the period upto <b>{_fmt_date_long(valid_upto)}</b> "
+        "from the date of issue.",
         s["body"],
     ))
 

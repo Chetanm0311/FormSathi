@@ -84,6 +84,11 @@ export interface SubmissionReceipt {
   is_simulated: boolean;
 }
 
+/** A saved conversation: the usual snapshot plus its messages, for redrawing after a refresh. */
+export interface ChatRestoreResponse extends ChatResponse {
+  history: { role: "user" | "assistant"; content: string }[];
+}
+
 export interface ChatResponse {
   reply: string;
   session_id: string;

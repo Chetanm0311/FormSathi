@@ -67,3 +67,9 @@ class ChatResponse(BaseModel):
     can_upload: bool = False
     ready_to_submit: bool = False
     submission: Optional[SubmitApplicationResponse] = None
+
+
+class ChatRestoreResponse(ChatResponse):
+    """A saved conversation: the usual snapshot plus the messages, to redraw after a refresh."""
+
+    history: list[ChatMessage] = []
