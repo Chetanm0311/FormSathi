@@ -1,0 +1,48 @@
+# Production compose for a single VM (e.g. Oracle Cloud Always Free).
+# Usage:  DB_PASSWORD=<strong password> docker compose -f docker-compose.prod.yml up -d --build
+# No source mount, no --reload. Uploads persist on the VM disk (STORAGE_BACKEND=local).
+services:
+  db:
+    image: pgvector/pgvector:pg15
+    container_name: formsathi_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: formsathi
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      POSTGRES_DB: formsathi
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U formsathi"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: formsathi_backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://formsathi:${DB_PASSWORD}@db:5432/formsathi
+      DATABASE_URL_SYNC: postgresql+psycopg2://formsathi:${DB_PASSWORD}@db:5432/formsathi
+      STORAGE_BACKEND: local
+      STORAGE_LOCAL_PATH: /app/uploads
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  postgres_data:
+  uploads_data:
