@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://form-sathi-backend.vercel.app/api/:path*"
+      "destination": "https://form-sathi-8v99.vercel.app/api/:path*"
     },
     {
       "source": "/((?!api/).*)",
