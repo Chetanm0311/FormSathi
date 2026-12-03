@@ -4,7 +4,7 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -157,7 +157,7 @@ async def download_local_file(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Local-dev only: serve uploaded files. Replaced by S3 presigned URLs in production.
+    """Serve a stored file for the local and Vercel Blob backends (S3 uses presigned URLs).
 
     Only the document's owner or an admin may fetch it."""
     if os.path.basename(filename) != filename:  # no path tricks
@@ -165,13 +165,31 @@ async def download_local_file(
 
     doc = await db.scalar(
         select(UserDocument).where(
-            UserDocument.storage_reference == f"local://{filename}",
+            UserDocument.storage_reference.in_(
+                [f"local://{filename}", f"blob://documents/{filename}"]
+            ),
             UserDocument.is_deleted == False,  # noqa: E712
         )
     )
     # Same 404 whether the file doesn't exist or isn't yours.
     if doc is None or (doc.user_id != current_user.id and current_user.role != "admin"):
         raise HTTPException(status_code=404, detail="File not found")
+
+    if doc.storage_reference.startswith("blob://"):
+        try:
+            data = await get_storage_backend().read(doc.storage_reference)  # type: ignore[attr-defined]
+        except FileNotFoundError:  # BlobNotFoundError subclasses it
+            raise HTTPException(status_code=404, detail="File not found")
+        safe_name = doc.original_filename.replace('"', "")
+        return Response(
+            content=data,
+            media_type=doc.mime_type or "application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     path = os.path.join(os.path.abspath(settings.storage_local_path), filename)
     if not os.path.exists(path):
