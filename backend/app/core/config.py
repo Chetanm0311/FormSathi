@@ -1,6 +1,37 @@
 """Application configuration loaded from environment variables."""
 
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# libpq-only query parameters that asyncpg rejects (Neon and other hosts add them).
+_LIBPQ_ONLY_PARAMS = {"sslmode", "channel_binding", "connect_timeout", "pgbouncer"}
+
+
+def _with_driver(url: str, driver: str) -> str:
+    """Normalise a Postgres URL to a SQLAlchemy URL for the given driver.
+
+    Accepts the plain ``postgres://`` / ``postgresql://`` form that hosts such as Neon hand out.
+    For asyncpg, libpq-only query parameters are dropped and ``sslmode`` becomes ``ssl``.
+    """
+    url = url.strip().strip('"').strip("'")
+    parts = urlsplit(url)
+    scheme = parts.scheme.split("+", 1)[0]
+    if scheme not in ("postgres", "postgresql"):
+        return url  # not Postgres (e.g. sqlite in tests): leave it alone
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if driver == "asyncpg":
+        sslmode = dict(query).get("sslmode")
+        query = [(k, v) for k, v in query if k not in _LIBPQ_ONLY_PARAMS]
+        if sslmode and sslmode != "disable" and not any(k == "ssl" for k, _ in query):
+            query.append(("ssl", "require"))
+    else:  # libpq (psycopg2) knows sslmode, not asyncpg's ssl
+        ssl = dict(query).get("ssl")
+        query = [(k, v) for k, v in query if k != "ssl"]
+        if ssl and not any(k == "sslmode" for k, _ in query):
+            query.append(("sslmode", ssl))
+    return urlunsplit((f"postgresql+{driver}", parts.netloc, parts.path, urlencode(query), ""))
 
 
 class Settings(BaseSettings):
@@ -79,6 +110,16 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "INFO"
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _async_db_url(cls, v: str) -> str:
+        return _with_driver(v, "asyncpg")
+
+    @field_validator("database_url_sync", mode="after")
+    @classmethod
+    def _sync_db_url(cls, v: str) -> str:
+        return _with_driver(v, "psycopg2")
 
     @property
     def cors_origin_list(self) -> list[str]:
